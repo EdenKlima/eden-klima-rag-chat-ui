@@ -65,7 +65,7 @@ def ask(client, message, **extra):
 
 def test_toshiba_code_gets_spelling_hint(client):
     sent, data = ask(client, "toshiba error 000F ?")
-    assert sent.startswith("toshiba error 000F ?")
+    assert sent.startswith("toshiba error 000F (Fehlercode 00 0F) ?")
     assert "Schreibweisen des Codes: 000F / 00 0F" in sent
     assert "[VERIFIZIERTE FEHLERCODE-DATEN" not in sent
     assert data["content"] == "Antwort vom Mock."
