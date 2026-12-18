@@ -322,6 +322,223 @@ def lookup_has_verified_data(intent):
 
 
 # ---------------------------------------------------------------------------
+# Tolerant code spelling, brand context and "ask back" instruction
+# ---------------------------------------------------------------------------
+
+BRANDS = {"samsung": "Samsung", "toshiba": "Toshiba", "mitsubishi": "Mitsubishi", "andere": None}
+# The deterministic Samsung lookup only makes sense for Samsung or an unknown brand.
+LOOKUP_BRANDS = {None, "samsung", "andere"}
+CODE_HINTS_ENABLED = os.environ.get("CODE_HINTS_ENABLED", "1") != "0"
+
+CODE_WORDS_RE = re.compile(
+    r"(?i)\b(fehler\w*|err?[o0]r\w*|codes?|st(?:ö|oe)rung\w*|blinkt\w*|blinken|led)\b"
+)
+# Model names / article numbers such as RAS-10B2AVG-E2, AR60F09, MUZ-LN25VG: masked before code detection.
+MODEL_TOKEN_RE = re.compile(r"(?<![0-9A-Za-z])(?=[0-9A-Za-z/-]*[A-Za-z]{3})(?=[0-9A-Za-z/-]*[0-9])[0-9A-Za-z]+(?:-[0-9A-Za-z]+)+(?![0-9A-Za-z])")
+# Samsung: E + 3 digits (any separator/case). Takes precedence over hex shapes (E101 is also valid hex).
+SAMSUNG_E_RE = re.compile(r"(?<![0-9A-Za-z])[eE][-. ]?([1-9][0-9]{2})(?![0-9A-Za-z])")
+SAMSUNG_BARE_RE = re.compile(r"(?<![0-9A-Za-z])([1-9][0-9]{2})(?![0-9A-Za-z])")
+# Toshiba check codes are hex pairs: "00 0F", "000F", "00-0F", "0F", "0 F" (TOSHIBEL/VRF), plus "d01".
+HEX4_RE = re.compile(r"(?<![0-9A-Za-z][-/])(?<![0-9A-Za-z])([0-9A-Fa-f]{2})([ -]?)([0-9A-Fa-f]{2})(?![0-9A-Za-z])")
+HEX2_RE = re.compile(r"(?<![0-9A-Za-z][-/])(?<![0-9A-Za-z])([0-9A-Fa-f]{2})(?![0-9A-Za-z])")
+HEX11_RE = re.compile(r"(?<![0-9A-Za-z][-/])(?<![0-9A-Za-z])([0-9A-Fa-f]) ([0-9A-Fa-f])(?![0-9A-Za-z])")
+D_CODE_RE = re.compile(r"(?<![0-9A-Za-z])[dD][-. ]?([0-9]{1,2})(?![0-9A-Za-z])")
+CONTEXT_WINDOW = 32  # characters between an error word and the code
+
+
+class CodeToken:
+    """A code-like token found in a user message with all its spellings."""
+
+    def __init__(self, family, canonical, spellings, start, end):
+        self.family = family          # "samsung" | "toshiba" | "d"
+        self.canonical = canonical
+        self.spellings = spellings
+        self.start = start
+        self.end = end
+
+    def __repr__(self):
+        return f"CodeToken({self.family}, {self.canonical})"
+
+
+def _near_code_word(text, start, end):
+    for m in CODE_WORDS_RE.finditer(text):
+        if m.end() <= start and start - m.end() <= CONTEXT_WINDOW:
+            return True
+        if m.start() >= end and m.start() - end <= CONTEXT_WINDOW:
+            return True
+    return False
+
+
+def _unique(items):
+    seen, out = set(), []
+    for item in items:
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _samsung_spellings(digits):
+    return [f"E{digits}", f"E {digits}", f"E-{digits}", digits]
+
+
+def _hex_spellings(pair_a, pair_b):
+    full = (pair_a + pair_b).upper()
+    a, b = full[:2], full[2:]
+    out = [full, f"{a} {b}", f"{a}-{b}"]
+    if a == "00":
+        out += [b, f"{b[0]} {b[1]}"]
+    return _unique(out)
+
+
+def _mask(text, spans):
+    chars = list(text)
+    for s, e in spans:
+        for i in range(s, e):
+            chars[i] = " " if chars[i] != "\n" else "\n"
+    return "".join(chars)
+
+
+def find_code_tokens(text, brand=None):
+    """Find error-code-like tokens. Pure function, no I/O.
+
+    A token counts only when it sits near an error word (fehler, error, code,
+    störung, blinkt, led), when the Toshiba brand is selected, or when the whole
+    message is just the code.
+    """
+    if not text:
+        return []
+    toshiba = brand == "toshiba"
+    stripped = text.strip()
+    tokens, taken = [], []
+
+    # 1. Samsung E-codes win over hex readings (E101 is valid hex, too).
+    for m in SAMSUNG_E_RE.finditer(text):
+        digits = m.group(1)
+        tokens.append(CodeToken("samsung", "E" + digits, _samsung_spellings(digits), m.start(), m.end()))
+        taken.append((m.start(), m.end()))
+
+    masked = _mask(text, taken)
+    # Model names must never be read as codes.
+    masked = _mask(masked, [(m.start(), m.end()) for m in MODEL_TOKEN_RE.finditer(masked)])
+
+    # 2. Bare Samsung 3-digit codes: only with error context or as the whole message.
+    whole_is_code = bool(re.fullmatch(r"[eE]?[-. ]?[1-9][0-9]{2}[\s?.!]*", stripped))
+    if not toshiba:
+        for m in SAMSUNG_BARE_RE.finditer(masked):
+            if whole_is_code or _near_code_word(masked, m.start(), m.end()):
+                digits = m.group(1)
+                tokens.append(CodeToken("samsung", digits, _samsung_spellings(digits), m.start(), m.end()))
+                taken.append((m.start(), m.end()))
+        masked = _mask(masked, taken)
+
+    allowed = lambda s, e: toshiba or _near_code_word(masked, s, e)  # noqa: E731
+
+    # 2b. "d" codes ("d01", "d 01") only with error context or Toshiba.
+    for m in D_CODE_RE.finditer(masked):
+        if allowed(m.start(), m.end()):
+            n = m.group(1)
+            spell = _unique([f"d{n}", f"d {n}", f"D{n}", f"d{n.zfill(2)}"])
+            tokens.append(CodeToken("d", "d" + n, spell, m.start(), m.end()))
+            taken.append((m.start(), m.end()))
+    masked = _mask(masked, taken)
+
+    # 3. Toshiba hex codes. 4 chars (with optional separator) first, then 2 chars, then "0 F".
+    for m in HEX4_RE.finditer(masked):
+        a, sep, b = m.group(1), m.group(2), m.group(3)
+        raw = a + b
+        if not any(c.isdigit() for c in raw) or not allowed(m.start(), m.end()):
+            continue
+        if raw.isdigit() and not sep and not raw.startswith("00"):
+            continue  # 2026, 1234 and friends
+        if raw.isdigit() and raw.startswith("20") and not sep:
+            continue
+        tokens.append(CodeToken("toshiba", raw.upper(), _hex_spellings(a, b), m.start(), m.end()))
+        taken.append((m.start(), m.end()))
+    masked = _mask(masked, taken)
+
+    for m in HEX2_RE.finditer(masked):
+        raw = m.group(1)
+        if not any(c.isdigit() for c in raw) or not allowed(m.start(), m.end()):
+            continue
+        if raw.isdigit() and not _near_code_word(masked, m.start(), m.end()):
+            continue  # plain two-digit numbers only right next to an error word
+        up = raw.upper()
+        tokens.append(CodeToken("toshiba", "00" + up, _hex_spellings("00", up), m.start(), m.end()))
+        taken.append((m.start(), m.end()))
+    masked = _mask(masked, taken)
+
+    for m in HEX11_RE.finditer(masked):
+        x, y = m.group(1), m.group(2)
+        xy = x + y
+        if not (any(c.isdigit() for c in xy) and any(c.isalpha() for c in xy)):
+            continue  # needs a letter and a digit ("0 F"), not "5 3"
+        if not allowed(m.start(), m.end()):
+            continue
+        up = (x + y).upper()
+        tokens.append(CodeToken("toshiba", "00" + up, _hex_spellings("00", up), m.start(), m.end()))
+        taken.append((m.start(), m.end()))
+    masked = _mask(masked, taken)
+
+    # De-duplicate by canonical form, keep message order.
+    tokens.sort(key=lambda t: t.start)
+    out, seen = [], set()
+    for t in tokens:
+        if t.canonical not in seen:
+            seen.add(t.canonical)
+            out.append(t)
+    return out
+
+
+def code_spelling_hint(text, brand=None):
+    """German hint line for the agent listing every spelling of the detected codes, or None."""
+    if not CODE_HINTS_ENABLED:
+        return None
+    tokens = find_code_tokens(text, brand)[:3]
+    if not tokens:
+        return None
+    parts = ["Schreibweisen des Codes: " + " / ".join(t.spellings) for t in tokens]
+    return (
+        "[HINWEIS: " + "; ".join(parts) + ". Leerzeichen, Bindestriche und Groß-/Kleinschreibung "
+        "ändern den Code nicht; suche in der Wissensdatenbank unter allen genannten Schreibweisen.]"
+    )
+
+
+def normalize_brand(value):
+    """Whitelist check for the optional brand field. Returns a key or None."""
+    if not isinstance(value, str):
+        return None
+    key = value.strip().lower()
+    return key if key in BRANDS else None
+
+
+def lookup_allowed_for_brand(brand):
+    return brand in LOOKUP_BRANDS
+
+
+def build_context_block(brand):
+    """Brand + ask-back instruction appended to the message that goes to the agent."""
+    lines = []
+    if brand in ("samsung", "toshiba", "mitsubishi"):
+        name = BRANDS[brand]
+        lines.append(
+            f"Der Nutzer fragt zu Marke {name}; antworte nur mit Informationen zu dieser Marke, "
+            "außer er fragt ausdrücklich nach einer anderen."
+        )
+    elif brand == "andere":
+        lines.append("Die Marke ist unbekannt. Frage bei Bedarf kurz nach Marke und Modell.")
+    lines.append(
+        "Wenn die Frage zu unklar ist oder du nichts Passendes findest: stelle genau EINE kurze "
+        "Rückfrage (welche Marke, welches Modell bzw. welche Serie, welches Innengerät, was genau das "
+        "Gerät anzeigt oder tut) und nenne die nächstliegenden Treffer, die du gefunden hast (zum Beispiel "
+        "benachbarte Codes), statt pauschal abzulehnen. Antworte immer auf Deutsch, auch im "
+        "Fall keiner Treffer. Erfinde keine Werte. Arbeiten am Kältekreis, an der Elektrik oder an "
+        "Platinen bleiben dem Fachtechniker vorbehalten und gehören nicht in Kundenhinweise."
+    )
+    return "\n\n[KONTEXT: " + " ".join(lines) + "]"
+
+
+# ---------------------------------------------------------------------------
 # Rate limiting (per client IP, in-process)
 # ---------------------------------------------------------------------------
 
@@ -498,7 +715,8 @@ def _sanitize_history(raw_history):
 class _PreparedChat:
     """Everything both the streaming and the non-streaming endpoint need."""
 
-    def __init__(self, messages, lookup_used, intent, request_id, started, debug, provider_status):
+    def __init__(self, messages, lookup_used, intent, request_id, started, debug, provider_status, brand=None):
+        self.brand = brand
         self.messages = messages
         self.lookup_used = lookup_used
         self.intent = intent
@@ -527,6 +745,7 @@ class _PreparedChat:
         block = {
             "intent": self.intent["type"] if self.intent else None,
             "lookup_used": self.lookup_used,
+            "brand": self.brand,
             "history_turns": len(self.messages) - 1,
             "agent_timeout_s": AGENT_TIMEOUT_SECONDS,
         }
@@ -570,18 +789,27 @@ async def _prepare_chat(request):
     history = _sanitize_history(body.get("history", []))
     debug = bool(body.get("debug"))
 
-    intent = detect_error_code_intent(message) if LOOKUP_ENABLED else None
+    brand = normalize_brand(body.get("brand"))
+
+    intent = detect_error_code_intent(message) if (LOOKUP_ENABLED and lookup_allowed_for_brand(brand)) else None
     dataset_block = build_dataset_block(intent) if intent else None
     lookup_used = dataset_block is not None and lookup_has_verified_data(intent)
 
-    agent_message = message + dataset_block if dataset_block else message
+    # What the user sees stays untouched; the agent gets the extra hint lines.
+    agent_message = message
+    hint = code_spelling_hint(message, brand)
+    if hint:
+        agent_message += "\n\n" + hint
+    if dataset_block:
+        agent_message += dataset_block
+    agent_message += build_context_block(brand)
     messages = history + [{"role": "user", "content": agent_message}]
 
     logger.info(
-        "[%s] agent request: history=%d lookup=%s message=%r",
-        request_id, len(history), intent["type"] if intent else "-", message[:200],
+        "[%s] agent request: history=%d lookup=%s brand=%s hint=%s message=%r",
+        request_id, len(history), intent["type"] if intent else "-", brand or "-", bool(hint), message[:200],
     )
-    return _PreparedChat(messages, lookup_used, intent, request_id, started, debug, provider_status)
+    return _PreparedChat(messages, lookup_used, intent, request_id, started, debug, provider_status, brand)
 
 
 def _agent_payload(prepared, stream):
@@ -622,6 +850,13 @@ REFERRAL_SENTENCE = (
     "Eden Klima hilft hier gerne persönlich weiter: "
     "https://www.eden-klima.at/klimaanlagen-wartung/preisrechner/"
 )
+FOLLOWUP_SENTENCE = (
+    "Wenn Sie mir Marke, Modell (oder Serie) und den genauen Code oder die Anzeige nennen, "
+    "suche ich gezielt weiter."
+)
+# The agent sometimes ends with its English default sentence; the UI is German only.
+ENGLISH_CONTACT_RE = re.compile(r"(?i)\b(?:please\s+)?(?:contact|ask)\s+(?:the\s+)?eden\s+klima[^.\n]*\.?")
+ENGLISH_NO_INFO_RE = re.compile(r"(?i)\bno\s+verified\s+information[^.\n]*\.?")
 
 
 # The model likes typographic whitespace and hyphens ("Eden Klima",
@@ -645,12 +880,23 @@ def ensure_referral(content):
     if not content:
         return content
     normalized = normalize_text(content)
-    if not any(marker in normalized for marker in NO_INFO_MARKERS):
+    if not (any(marker in normalized for marker in NO_INFO_MARKERS) or ENGLISH_NO_INFO_RE.search(normalized)):
         return content
     lowered = normalized.lower()
     if "eden klima" in lowered or "eden-klima.at" in lowered:
-        return content
-    return content.rstrip() + "\n\n" + REFERRAL_SENTENCE
+        return germanize_fallback(content)
+    content = germanize_fallback(content)
+    tail = REFERRAL_SENTENCE if "?" in content else FOLLOWUP_SENTENCE + " " + REFERRAL_SENTENCE
+    return content.rstrip() + "\n\n" + tail
+
+
+def germanize_fallback(content):
+    """Replace English default sentences of the agent in a 'no information' answer."""
+    content = ENGLISH_CONTACT_RE.sub(
+        "Eden Klima hilft hier gerne persönlich weiter: "
+        "https://www.eden-klima.at/klimaanlagen-wartung/preisrechner/", content)
+    content = ENGLISH_NO_INFO_RE.sub("Dazu liegen mir keine gesicherten Informationen vor.", content)
+    return content
 
 
 def _apply_guardrail_replacement(content, sources, guardrails):

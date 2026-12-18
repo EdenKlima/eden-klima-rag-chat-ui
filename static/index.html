@@ -22,10 +22,12 @@
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    [hidden] { display: none !important; }
 
     body {
       min-height: 100vh;
       height: 100vh;
+      height: 100dvh;
       display: flex;
       flex-direction: column;
       background:
@@ -36,13 +38,14 @@
     }
 
     header {
-      height: 58px;
-      padding: 0 20px;
+      min-height: 58px;
+      padding: 8px 20px;
       flex-shrink: 0;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
+      flex-wrap: wrap;
+      gap: 8px 16px;
       background: var(--eden-surface);
       border-bottom: 1px solid var(--eden-line);
     }
@@ -109,9 +112,77 @@
     }
 
     .chat-inner {
-      width: min(820px, 100%);
+      width: min(1400px, 100%);
       margin: 0 auto;
     }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 8px;
+      min-width: 0;
+    }
+    .brand-chip,
+    .ghost-btn {
+      min-height: 36px;
+      padding: 6px 12px;
+      border: 1px solid rgba(6, 106, 171, 0.3);
+      border-radius: 999px;
+      background: var(--eden-blue-light);
+      color: var(--eden-blue-dark);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .ghost-btn { background: var(--eden-surface); border-color: var(--eden-line); color: var(--eden-ink); }
+    .brand-chip:hover, .ghost-btn:hover { border-color: var(--eden-blue); }
+    .brand-chip:focus-visible, .ghost-btn:focus-visible,
+    .brand-option:focus-visible, .prompt-btn:focus-visible, .answer-actions button:focus-visible,
+    .answer-actions a:focus-visible, .send-btn:focus-visible {
+      outline: 3px solid var(--eden-blue);
+      outline-offset: 2px;
+    }
+    .brand-chip .change { font-weight: 500; color: var(--eden-muted); margin-left: 6px; text-decoration: underline; }
+
+    .brand-picker { margin: 0 auto 24px; max-width: 760px; }
+    .brand-question {
+      margin-bottom: 12px;
+      color: var(--eden-ink);
+      font-size: clamp(18px, 3.2vw, 22px);
+      font-weight: 800;
+    }
+    .brand-options { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+    .brand-option {
+      min-height: 56px;
+      min-width: 140px;
+      padding: 12px 22px;
+      border: 2px solid var(--eden-line);
+      border-radius: 999px;
+      background: var(--eden-surface);
+      color: var(--eden-ink);
+      box-shadow: 0 4px 12px rgba(23, 48, 68, 0.05);
+      font: inherit;
+      font-size: 17px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+    }
+    .brand-option:hover { border-color: var(--eden-blue); background: var(--eden-blue-light); }
+    .brand-option[aria-pressed="true"] { background: var(--eden-blue); border-color: var(--eden-blue); color: #ffffff; }
+    .brand-picked { color: var(--eden-muted); font-size: 15px; margin-bottom: 20px; }
+    .brand-bar {
+      flex-shrink: 0;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--eden-line);
+      background: var(--eden-surface);
+      text-align: center;
+    }
+    .brand-bar .brand-question { font-size: 16px; margin-bottom: 8px; }
+    .brand-bar .brand-option { min-height: 44px; min-width: 110px; font-size: 15px; padding: 8px 16px; }
 
     .empty-state {
       padding: clamp(20px, 7vh, 64px) 0 24px;
@@ -243,8 +314,11 @@
     }
     .message.user .avatar { background: #dfe8ef; color: var(--eden-ink); }
 
+    .message { min-width: 0; }
+    .message.user .bubble { max-width: min(680px, 82%); }
+    .message.assistant .bubble { max-width: calc(100% - 46px); flex: 0 1 auto; }
     .bubble {
-      max-width: min(680px, 82%);
+      min-width: 0;
       padding: 13px 15px;
       border-radius: var(--radius);
       font-size: 15px;
@@ -273,26 +347,33 @@
     }
     .table-wrap {
       width: 100%;
-      overflow-x: auto;
+      max-height: min(70vh, 640px);
+      overflow: auto;
       margin: 10px 0 14px;
       border: 1px solid var(--eden-line);
       border-radius: 8px;
     }
     .bubble table {
       width: 100%;
-      min-width: 520px;
-      border-collapse: collapse;
+      min-width: 0;
+      border-collapse: separate;
+      border-spacing: 0;
       white-space: normal;
       font-size: 14px;
     }
     .bubble th,
     .bubble td {
-      padding: 9px 10px;
+      min-width: 84px;
+      overflow-wrap: break-word;
+      padding: 10px 14px;
       border-bottom: 1px solid var(--eden-line);
       text-align: left;
       vertical-align: top;
     }
     .bubble th {
+      position: sticky;
+      top: 0;
+      z-index: 1;
       background: var(--eden-blue-light);
       color: var(--eden-ink);
       font-weight: 800;
@@ -452,7 +533,7 @@
       backdrop-filter: blur(10px);
     }
     .input-inner {
-      width: min(820px, 100%);
+      width: min(1400px, 100%);
       margin: 0 auto;
     }
     .composer {
@@ -517,6 +598,9 @@
         padding: 10px 14px;
       }
       .service-pill { display: none; }
+      header { gap: 6px 10px; }
+      .header-actions { justify-content: flex-start; width: 100%; }
+      .brand-option { min-width: calc(50% - 5px); font-size: 16px; padding: 10px 14px; }
       .brand-title { font-size: 14px; }
       .brand-subline { font-size: 11px; }
       .chat-container { padding: 18px 12px; }
@@ -529,8 +613,9 @@
       .prompt-btn { min-height: 44px; }
       .message { gap: 8px; }
       .avatar { width: 30px; height: 30px; font-size: 11px; }
+      .message.assistant .bubble { max-width: calc(100% - 38px); }
+      .message.user .bubble { max-width: calc(100% - 38px); }
       .bubble {
-        max-width: calc(100% - 38px);
         font-size: 14px;
         padding: 11px 12px;
       }
@@ -551,11 +636,20 @@
         <div class="brand-subline">Wissensassistent für Klima- und Kältetechnik</div>
       </div>
     </div>
-    <div class="service-pill">Klimaanlagen · Wärmepumpen · Wartung</div>
+    <div class="header-actions">
+      <button type="button" class="brand-chip" id="brandChip" aria-expanded="false" aria-controls="brandBar" hidden></button>
+      <button type="button" class="ghost-btn" id="newChat" hidden>Neues Gespräch</button>
+      <div class="service-pill">Klimaanlagen · Wärmepumpen · Wartung</div>
+    </div>
   </header>
 
+  <div class="brand-bar" id="brandBar" role="group" aria-labelledby="brandBarQuestion" hidden>
+    <div class="brand-question" id="brandBarQuestion">Für welche Marke brauchen Sie Hilfe?</div>
+    <div class="brand-options" data-brand-options></div>
+  </div>
+
   <main class="chat-container" id="chat">
-    <div class="chat-inner" id="chatInner">
+    <div class="chat-inner" id="chatInner" role="log" aria-live="polite" aria-relevant="additions text">
       <section class="empty-state" id="empty">
         <div class="empty-icon">
           <img src="https://www.eden-klima.at/wp-content/uploads/2016/11/klima_Logo_final_V2_big-300x180.png" alt="Eden Klima">
@@ -563,17 +657,23 @@
         <h1>Eden Klima Wissensassistent</h1>
         <p class="subtitle">Antworten auf Basis technischer Unterlagen und Eden Klima Wissensdatenbank</p>
 
-        <p class="safety-note">
-          Hinweis: Der Assistent ersetzt keine fachgerechte Prüfung vor Ort. Arbeiten an Strom, Kältemittel oder sicherheitsrelevanten Bauteilen dürfen nur von Fachtechnikern durchgeführt werden.
-        </p>
+        <div class="brand-picker" id="brandPicker" role="group" aria-labelledby="brandQuestion">
+          <div class="brand-question" id="brandQuestion">Für welche Marke brauchen Sie Hilfe?</div>
+          <div class="brand-options" data-brand-options></div>
+        </div>
+        <p class="brand-picked" id="brandPicked" hidden></p>
 
-        <div class="prompts-label">Beispielfragen</div>
+        <div class="prompts-label">Oder direkt eine Beispielfrage</div>
         <div class="prompts">
           <button class="prompt-btn" onclick="usePrompt(this)">Was bedeutet der Fehler E554?</button>
           <button class="prompt-btn" onclick="usePrompt(this)">Wie lade ich die Samsung Solar-Fernbedienung?</button>
           <button class="prompt-btn" onclick="usePrompt(this)">Was kann ich tun, wenn die Klimaanlage nicht kühlt?</button>
           <button class="prompt-btn" onclick="usePrompt(this)">Wie oft sollte eine Klimaanlage gewartet werden?</button>
         </div>
+
+        <p class="safety-note" style="margin-top:24px">
+          Hinweis: Der Assistent ersetzt keine fachgerechte Prüfung vor Ort. Arbeiten an Strom, Kältemittel oder sicherheitsrelevanten Bauteilen dürfen nur von Fachtechnikern durchgeführt werden.
+        </p>
       </section>
     </div>
   </main>
@@ -581,7 +681,7 @@
   <div class="input-area">
     <div class="input-inner">
       <div class="composer">
-        <textarea id="input" rows="1" placeholder="Frage zu Klimaanlage, Wärmepumpe, Wartung oder Störung stellen..." autofocus></textarea>
+        <textarea id="input" rows="1" placeholder="Frage zu Klimaanlage, Wärmepumpe, Wartung oder Störung stellen..." aria-label="Ihre Frage"></textarea>
         <button class="send-btn" id="send" onclick="sendMessage()" title="Nachricht senden" aria-label="Nachricht senden">
           <svg viewBox="0 0 24 24"><path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z"/></svg>
         </button>
@@ -613,6 +713,92 @@
       }
     });
 
+    // ---- Brand picker -------------------------------------------------------
+    const BRANDS = [
+      { key: 'samsung', label: 'Samsung' },
+      { key: 'toshiba', label: 'Toshiba' },
+      { key: 'mitsubishi', label: 'Mitsubishi' },
+      { key: 'andere', label: 'Andere / weiß ich nicht' },
+    ];
+    let brand = null;
+    const brandChip = document.getElementById('brandChip');
+    const brandBar = document.getElementById('brandBar');
+    const brandPicked = document.getElementById('brandPicked');
+    const brandPicker = document.getElementById('brandPicker');
+    const newChatBtn = document.getElementById('newChat');
+
+    document.querySelectorAll('[data-brand-options]').forEach((box) => {
+      BRANDS.forEach((b) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'brand-option';
+        btn.dataset.brand = b.key;
+        btn.setAttribute('aria-pressed', 'false');
+        btn.textContent = b.label;
+        btn.addEventListener('click', () => setBrand(b.key));
+        box.appendChild(btn);
+      });
+    });
+
+    function brandLabel(key) {
+      const found = BRANDS.find((b) => b.key === key);
+      return found ? found.label : '';
+    }
+
+    function setBrand(key) {
+      brand = key;
+      document.querySelectorAll('.brand-option').forEach((el) => {
+        el.setAttribute('aria-pressed', el.dataset.brand === key ? 'true' : 'false');
+      });
+      brandChip.textContent = '';
+      brandChip.append('Marke: ' + brandLabel(key));
+      const change = document.createElement('span');
+      change.className = 'change';
+      change.textContent = 'Marke ändern';
+      brandChip.appendChild(change);
+      brandChip.hidden = false;
+      newChatBtn.hidden = false;
+      brandBar.hidden = true;
+      brandChip.setAttribute('aria-expanded', 'false');
+      brandPicker.hidden = true;
+      brandPicked.hidden = false;
+      brandPicked.textContent = 'Marke: ' + brandLabel(key) + ' – stellen Sie jetzt Ihre Frage.';
+      textarea.focus();
+    }
+
+    brandChip.addEventListener('click', () => {
+      const open = brandBar.hidden;
+      // In the empty state the big picker is shown instead of the bar.
+      const empty = document.getElementById('empty');
+      if (empty && !empty.hidden) {
+        brandPicker.hidden = false;
+        brandPicked.hidden = true;
+        brandPicker.querySelector('.brand-option').focus();
+        return;
+      }
+      brandBar.hidden = !open;
+      brandChip.setAttribute('aria-expanded', String(open));
+      if (open) brandBar.querySelector('.brand-option').focus();
+    });
+
+    newChatBtn.addEventListener('click', () => {
+      if (loading) return;
+      history = [];
+      brand = null;
+      chatInner.querySelectorAll('.message').forEach((el) => el.remove());
+      document.getElementById('empty').hidden = false;
+      document.querySelectorAll('.brand-option').forEach((el) => el.setAttribute('aria-pressed', 'false'));
+      brandPicker.hidden = false;
+      brandPicked.hidden = true;
+      brandBar.hidden = true;
+      brandChip.hidden = true;
+      newChatBtn.hidden = true;
+      textarea.value = '';
+      textarea.style.height = 'auto';
+      chatContainer.scrollTop = 0;
+      textarea.focus();
+    });
+
     function usePrompt(btn) {
       if (loading) return;
       textarea.value = btn.textContent;
@@ -629,7 +815,8 @@
       textarea.disabled = true;
 
       const empty = document.getElementById('empty');
-      if (empty) empty.remove();
+      if (empty) empty.hidden = true;
+      newChatBtn.hidden = false;
 
       appendMessage('user', message);
       history.push({ role: 'user', content: message });
@@ -639,6 +826,7 @@
 
       const typingEl = appendTyping();
       const payload = { message, history: history.slice(0, -1).slice(-16), debug: DEBUG };
+      if (brand) payload.brand = brand;
 
       let answer = null;
       if (streamingSupported) {

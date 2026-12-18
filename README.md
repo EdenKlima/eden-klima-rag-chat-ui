@@ -6,8 +6,11 @@ Error-code questions do **not** rely on vector search: a regex detects the code,
 
 ## Features
 
-- Eden Klima branded German interface with HVAC prompt examples and safety note
-- **Deterministic error-code lookup** (446 Samsung codes, with/without `E` prefix, typo-tolerant, list/range/product-group questions answered from data, not retrieval)
+- Eden Klima branded German interface with HVAC prompt examples and safety note; the chat uses the full window width (max 1400 px), tables scroll cleanly with a sticky header, and the page works framed in a dialog (iframe)
+- **Brand picker** at the start of a chat (Samsung, Toshiba, Mitsubishi, Andere / weiß ich nicht). The choice shows as a chip in the header ("Marke ändern") next to "Neues Gespräch" (clears history and brand). Skipping the picker works: just type a question.
+- **Tolerant error-code spelling**: `000F`, `00 0F`, `00-0F`, `0f`, `0 F`, `d01`, `E101`, `e 101`, `E-101` all mean the same code. The backend adds a German hint line with all spellings to the question sent to the agent (the user's text is not changed). See `find_code_tokens()` / `code_spelling_hint()` in `main.py`.
+- **Ask back instead of dead end**: every agent request carries a short context block telling the agent to ask ONE follow-up question (brand, model, indoor unit, what the display shows) and to offer the nearest matches when the question is vague or nothing was found. English default sentences in "no information" answers are replaced by German text.
+- **Deterministic error-code lookup** (446 Samsung codes; on for Samsung and unknown brand, skipped for Toshiba and Mitsubishi; with/without `E` prefix, typo-tolerant, list/range/product-group questions answered from data, not retrieval)
 - **Streaming answers** via server-sent events, with automatic fallback to the single-response endpoint
 - Source display from `retrieval.retrieved_data` (filename + page), deduplicated; inline `[[C1]]` markers stripped (also across stream chunks)
 - `retrieval_status` in every response (`lookup` / `success` / `empty` / `error`) — KB outages render as a warning, not as "no information"
@@ -32,7 +35,7 @@ AGENT_UUID="your-digitalocean-agent-uuid"
 DO_API_TOKEN="your-digitalocean-api-token"
 ```
 
-Optional: `AGENT_NAME`, `LOOKUP_ENABLED=0`, `STREAMING_ENABLED=0`, `RATE_LIMIT_PER_MINUTE` (default 30, `0` disables), `MAX_MESSAGE_CHARS`, `MAX_HISTORY_ENTRIES`, `AGENT_TIMEOUT_SECONDS`, `DO_API_BASE`, `DO_STATUS_URL`.
+Optional: `CODE_HINTS_ENABLED=0` (turns the spelling hint off), `AGENT_NAME`, `LOOKUP_ENABLED=0`, `STREAMING_ENABLED=0`, `RATE_LIMIT_PER_MINUTE` (default 30, `0` disables), `MAX_MESSAGE_CHARS`, `MAX_HISTORY_ENTRIES`, `AGENT_TIMEOUT_SECONDS`, `DO_API_BASE`, `DO_STATUS_URL`.
 
 ## Endpoints
 
@@ -40,7 +43,7 @@ Optional: `AGENT_NAME`, `LOOKUP_ENABLED=0`, `STREAMING_ENABLED=0`, `RATE_LIMIT_P
 |---|---|
 | `GET /` | chat UI |
 | `GET /health` | liveness, agent state, loaded error codes, streaming flag |
-| `POST /api/chat` | single JSON answer (used by the eval runner and as streaming fallback) |
+| `POST /api/chat` | single JSON answer (used by the eval runner and as streaming fallback). Body: `message`, optional `history`, optional `brand` (`samsung` \| `toshiba` \| `mitsubishi` \| `andere`; anything else is ignored), optional `debug` |
 | `POST /api/chat/stream` | SSE: `start`, `delta`*, `meta` (sources/status/latency), `done` |
 | `POST /api/feedback` | `{verdict: "yes"\|"no", request_id, session_id, question}` |
 | `GET /api/feedback/summary` | counts + last 20 entries held in memory |
@@ -76,6 +79,9 @@ uvicorn main:app --host 0.0.0.0 --port 8080
 ```bash
 python3 scripts/test_lookup.py     # offline tests for the lookup path (no network)
 
+pip install -r requirements-dev.txt
+python3 -m pytest tests/           # code normaliser, brand whitelist, context block, fake-agent end-to-end (no network, dummy keys)
+
 python3 scripts/eval.py \
   --base-url https://rag-assistant-hh9v-chat-wlm7q.ondigitalocean.app \
   --out docs/audit/results/eval-$(date +%F).csv
@@ -108,6 +114,10 @@ This repository keeps the app in two locations:
 ```
 
 The backend reads `retrieval.retrieved_data` for sources, `guardrails.triggered_guardrails` for guardrail info, and logs diagnostics server-side only (never tokens).
+
+## Roadmap
+
+- [Saved chats and two audiences (customer vs. field technician)](docs/roadmap-saved-chats.md) — planning only, not built.
 
 ## Audit
 
