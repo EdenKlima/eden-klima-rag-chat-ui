@@ -504,6 +504,22 @@ def code_spelling_hint(text, brand=None):
     )
 
 
+def expand_codes_inline(text, brand=None):
+    """Put the spaced spelling next to each Toshiba hex code in the question itself.
+
+    The knowledge base stores these codes as "00 0F"; retrieval keys on the question wording, so a
+    hint line after the question is not enough ("000F" found nothing while "00 0F" did).
+    """
+    if not CODE_HINTS_ENABLED or not text:
+        return text
+    toks = [t for t in find_code_tokens(text, brand) if t.family == "toshiba"]
+    for t in sorted(toks, key=lambda t: t.start, reverse=True):
+        spaced = next((s for s in t.spellings if " " in s and len(s) == 5), None)
+        if spaced:
+            text = text[: t.end] + f" (Fehlercode {spaced})" + text[t.end:]
+    return text
+
+
 def normalize_brand(value):
     """Whitelist check for the optional brand field. Returns a key or None."""
     if not isinstance(value, str):
@@ -796,7 +812,7 @@ async def _prepare_chat(request):
     lookup_used = dataset_block is not None and lookup_has_verified_data(intent)
 
     # What the user sees stays untouched; the agent gets the extra hint lines.
-    agent_message = message
+    agent_message = expand_codes_inline(message, brand)
     hint = code_spelling_hint(message, brand)
     if hint:
         agent_message += "\n\n" + hint

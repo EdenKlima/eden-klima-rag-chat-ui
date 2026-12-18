@@ -161,3 +161,13 @@ def test_no_info_answer_gets_followup_prompt():
 def test_no_info_with_own_question_not_doubled():
     out = main.ensure_referral("Keine gesicherten Informationen. Welche Marke ist es?")
     assert "Marke, Modell" not in out
+
+
+def test_inline_expansion_adds_spaced_toshiba_code():
+    out = main.expand_codes_inline("toshiba error 000F ?", "toshiba")
+    assert "000F (Fehlercode 00 0F)" in out
+
+
+def test_inline_expansion_leaves_samsung_and_plain_text_alone():
+    assert main.expand_codes_inline("Fehler E101", None) == "Fehler E101"
+    assert main.expand_codes_inline("Klima kühlt nicht", "toshiba") == "Klima kühlt nicht"
