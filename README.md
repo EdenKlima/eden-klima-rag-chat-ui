@@ -12,7 +12,8 @@ Error-code questions do **not** rely on vector search: a regex detects the code,
 - **Ask back instead of dead end**: every agent request carries a short context block telling the agent to ask ONE follow-up question (brand, model, indoor unit, what the display shows) and to offer the nearest matches when the question is vague or nothing was found. English default sentences in "no information" answers are replaced by German text.
 - **Deterministic error-code lookup** (446 Samsung codes; on for Samsung and unknown brand, skipped for Toshiba and Mitsubishi; with/without `E` prefix, typo-tolerant, list/range/product-group questions answered from data, not retrieval)
 - **Streaming answers** via server-sent events, with automatic fallback to the single-response endpoint
-- Source display from `retrieval.retrieved_data` (filename + page), deduplicated; inline `[[C1]]` markers stripped (also across stream chunks)
+- No source names reach the customer: the API sends only `has_sources`, source blocks and file names are removed from the final answer, and the UI shows a contact note; inline `[[C1]]` markers stripped (also across stream chunks). Streamed partial text can show a source line until the final `meta` replaces it
+- Example questions and a code hint per brand; `?marke=` and `?frage=` pre-fill the chat (never sent automatically)
 - `retrieval_status` in every response (`lookup` / `success` / `empty` / `error`) — KB outages render as a warning, not as "no information"
 - Guardrail blocks are answered in German with a technician/Preisrechner hint instead of the platform's English placeholder
 - **Feedback is stored**: `POST /api/feedback` writes a `FEEDBACK …` log line and keeps the last 200 entries in memory (`GET /api/feedback/summary`)
@@ -44,7 +45,7 @@ Optional: `CODE_HINTS_ENABLED=0` (turns the spelling hint off), `AGENT_NAME`, `L
 | `GET /` | chat UI |
 | `GET /health` | liveness, agent state, loaded error codes, streaming flag |
 | `POST /api/chat` | single JSON answer (used by the eval runner and as streaming fallback). Body: `message`, optional `history`, optional `brand` (`samsung` \| `toshiba` \| `mitsubishi` \| `andere`; anything else is ignored), optional `debug` |
-| `POST /api/chat/stream` | SSE: `start`, `delta`*, `meta` (sources/status/latency), `done` |
+| `POST /api/chat/stream` | SSE: `start`, `delta`*, `meta` (has_sources/status/latency), `done` |
 | `POST /api/feedback` | `{verdict: "yes"\|"no", request_id, session_id, question}` |
 | `GET /api/feedback/summary` | counts + last 20 entries held in memory |
 
@@ -113,7 +114,7 @@ This repository keeps the app in two locations:
 }
 ```
 
-The backend reads `retrieval.retrieved_data` for sources, `guardrails.triggered_guardrails` for guardrail info, and logs diagnostics server-side only (never tokens).
+The backend reads `retrieval.retrieved_data` to set `has_sources`, `guardrails.triggered_guardrails` for guardrail info, and logs diagnostics server-side only (never tokens).
 
 ## Roadmap
 

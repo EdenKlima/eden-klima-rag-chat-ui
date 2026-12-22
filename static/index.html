@@ -955,7 +955,7 @@
         const isError = !!data.error || res.status >= 400;
 
         typingEl.remove();
-        appendMessage('assistant', content, isError, data.sources, {
+        appendMessage('assistant', content, isError, data.has_sources, {
           warn: !isError && data.retrieval_status === 'error',
           meta: data,
           question: question,
@@ -1055,7 +1055,7 @@
       }
 
       if (role === 'assistant' && !isError) {
-        finalizeAnswer(bubble, options.meta || { sources: sources }, options.question);
+        finalizeAnswer(bubble, options.meta || { has_sources: sources }, options.question);
       }
 
       div.appendChild(avatar);

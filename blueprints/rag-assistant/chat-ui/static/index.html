@@ -146,7 +146,7 @@
       outline: 3px solid var(--eden-blue);
       outline-offset: 2px;
     }
-    .brand-chip .change { font-weight: 500; color: var(--eden-muted); margin-left: 6px; text-decoration: underline; }
+    .brand-chip .change { font-weight: 500; color: #4a5a6b; margin-left: 6px; text-decoration: underline; }
 
     .brand-picker { margin: 0 auto 24px; max-width: 760px; }
     .brand-question {
@@ -173,6 +173,8 @@
     }
     .brand-option:hover { border-color: var(--eden-blue); background: var(--eden-blue-light); }
     .brand-option[aria-pressed="true"] { background: var(--eden-blue); border-color: var(--eden-blue); color: #ffffff; }
+    .brand-hint { max-width: 760px; margin: 0 auto 20px; padding: 12px 16px; border: 1px solid var(--eden-line); border-radius: var(--radius); background: var(--eden-blue-light); font-size: 15px; line-height: 1.5; text-align: left; }
+    .source-note { margin-top: 10px; font-size: 13px; color: var(--eden-muted); }
     .brand-picked { color: var(--eden-muted); font-size: 15px; margin-bottom: 20px; }
     .brand-bar {
       flex-shrink: 0;
@@ -488,17 +490,6 @@
     .bubble a { color: var(--eden-blue); text-decoration: underline; }
     .bubble a:hover { color: var(--eden-blue-dark); }
 
-    .sources {
-      margin-top: 12px;
-      padding-top: 10px;
-      border-top: 1px solid var(--eden-line);
-      color: var(--eden-muted);
-      font-size: 12px;
-      white-space: normal;
-    }
-    .sources strong { color: var(--eden-ink); }
-    .sources ul { margin: 6px 0 0 18px; }
-    .sources li { margin-top: 4px; }
 
     .typing-dots {
       display: inline-flex;
@@ -663,13 +654,9 @@
         </div>
         <p class="brand-picked" id="brandPicked" hidden></p>
 
+        <p class="brand-hint" id="brandHint" hidden></p>
         <div class="prompts-label">Oder direkt eine Beispielfrage</div>
-        <div class="prompts">
-          <button class="prompt-btn" onclick="usePrompt(this)">Was bedeutet der Fehler E554?</button>
-          <button class="prompt-btn" onclick="usePrompt(this)">Wie lade ich die Samsung Solar-Fernbedienung?</button>
-          <button class="prompt-btn" onclick="usePrompt(this)">Was kann ich tun, wenn die Klimaanlage nicht kühlt?</button>
-          <button class="prompt-btn" onclick="usePrompt(this)">Wie oft sollte eine Klimaanlage gewartet werden?</button>
-        </div>
+        <div class="prompts" id="prompts"></div>
 
         <p class="safety-note" style="margin-top:24px">
           Hinweis: Der Assistent ersetzt keine fachgerechte Prüfung vor Ort. Arbeiten an Strom, Kältemittel oder sicherheitsrelevanten Bauteilen dürfen nur von Fachtechnikern durchgeführt werden.
@@ -721,6 +708,36 @@
       { key: 'andere', label: 'Andere / weiß ich nicht' },
     ];
     let brand = null;
+    // Examples and a fixed hint per brand (client meeting 22.12.2026).
+    const GENERAL_PROMPTS = [
+      'Was kann ich tun, wenn die Klimaanlage nicht kühlt?',
+      'Wie oft sollte eine Klimaanlage gewartet werden?',
+      'Wie reinige ich die Luftfilter?',
+      'Was tun, wenn das Innengerät tropft?',
+    ];
+    const PROMPTS = {
+      samsung: ['Was bedeutet der Fehler E554?', 'Was bedeutet der Fehler E101?', 'Wie lade ich die Samsung Solar-Fernbedienung?', GENERAL_PROMPTS[0]],
+      toshiba: ['Was bedeutet der Toshiba-Fehler 000F?', GENERAL_PROMPTS[0], GENERAL_PROMPTS[1], GENERAL_PROMPTS[2]],
+    };
+    const HINTS = {
+      samsung: 'Samsung-Fehlercodes bestehen meist aus E und drei Ziffern, zum Beispiel E101. Das Display zeigt sie oft in zwei Teilen nacheinander (zuerst E1, dann 01). Bitte geben Sie beide Teile ein.',
+      toshiba: 'Toshiba-Fehlercodes bestehen meist aus zwei Zeichen, zum Beispiel 0F (auch als 00 0F geschrieben).',
+    };
+    function showPrompts(key) {
+      const box = document.getElementById('prompts');
+      box.textContent = '';
+      (PROMPTS[key] || GENERAL_PROMPTS).forEach((text) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'prompt-btn';
+        btn.textContent = text;
+        btn.addEventListener('click', () => usePrompt(btn));
+        box.appendChild(btn);
+      });
+      const hint = document.getElementById('brandHint');
+      hint.textContent = HINTS[key] || '';
+      hint.hidden = !HINTS[key];
+    }
     const brandChip = document.getElementById('brandChip');
     const brandBar = document.getElementById('brandBar');
     const brandPicked = document.getElementById('brandPicked');
@@ -763,6 +780,7 @@
       brandPicker.hidden = true;
       brandPicked.hidden = false;
       brandPicked.textContent = 'Marke: ' + brandLabel(key) + ' – stellen Sie jetzt Ihre Frage.';
+      showPrompts(key);
       textarea.focus();
     }
 
@@ -785,6 +803,7 @@
       if (loading) return;
       history = [];
       brand = null;
+      showPrompts(null);
       chatInner.querySelectorAll('.message').forEach((el) => el.remove());
       document.getElementById('empty').hidden = false;
       document.querySelectorAll('.brand-option').forEach((el) => el.setAttribute('aria-pressed', 'false'));
@@ -936,7 +955,7 @@
         const isError = !!data.error || res.status >= 400;
 
         typingEl.remove();
-        appendMessage('assistant', content, isError, data.sources, {
+        appendMessage('assistant', content, isError, data.has_sources, {
           warn: !isError && data.retrieval_status === 'error',
           meta: data,
           question: question,
@@ -973,7 +992,7 @@
     // Sources, provider hint, feedback buttons and optional debug details.
     function finalizeAnswer(bubble, meta, question) {
       if (meta.retrieval_status === 'error') bubble.classList.add('warn-bubble');
-      appendSources(bubble, meta.sources);
+      if (meta.has_sources) appendSourceNote(bubble);
       if (meta.provider_degraded && meta.provider_hint) appendProviderHint(bubble, meta.provider_hint);
       if (meta.retrieval_status !== 'error') appendAnswerActions(bubble, meta.request_id, question);
       if (DEBUG) appendDebug(bubble, meta);
@@ -1036,7 +1055,7 @@
       }
 
       if (role === 'assistant' && !isError) {
-        finalizeAnswer(bubble, options.meta || { sources: sources }, options.question);
+        finalizeAnswer(bubble, options.meta || { has_sources: sources }, options.question);
       }
 
       div.appendChild(avatar);
@@ -1098,48 +1117,18 @@
       parent.appendChild(actions);
     }
 
-    function appendSources(parent, sources) {
-      const normalized = normalizeSources(sources);
-      if (!normalized.length) return;
-
-      const wrapper = document.createElement('div');
-      wrapper.className = 'sources';
-      const title = document.createElement('strong');
-      title.textContent = 'Quellen';
-      const list = document.createElement('ul');
-
-      normalized.slice(0, 5).forEach((source) => {
-        const item = document.createElement('li');
-        item.textContent = source;
-        list.appendChild(item);
-      });
-
-      wrapper.appendChild(title);
-      wrapper.appendChild(list);
-      parent.appendChild(wrapper);
-    }
-
-    function normalizeSources(sources) {
-      if (!sources) return [];
-      const raw = Array.isArray(sources) ? sources : [sources];
-      const flat = raw.flatMap((source) => {
-        if (typeof source === 'string') {
-          const trimmed = source.trim();
-          if (!trimmed || trimmed === '{}' || trimmed === '[]' || trimmed === '{"citations":[]}') return '';
-          if (trimmed.startsWith('{') || trimmed.startsWith('[')) return '';
-          return trimmed;
-        }
-        if (!source || typeof source !== 'object') return '';
-        if (Array.isArray(source.citations)) return normalizeSources(source.citations);
-        if (Array.isArray(source.sources)) return normalizeSources(source.sources);
-        if (Array.isArray(source.documents)) return normalizeSources(source.documents);
-        if (source.filename || source.file_name || source.title || source.name || source.url) {
-          const label = source.filename || source.file_name || source.title || source.name || source.url;
-          return source.page ? label + ' (S. ' + source.page + ')' : label;
-        }
-        return '';
-      }).filter(Boolean);
-      return Array.from(new Set(flat));
+    function appendSourceNote(parent) {
+      const note = document.createElement('p');
+      note.className = 'source-note';
+      note.append('Falls Sie die Quelle brauchen, nehmen Sie bitte Kontakt mit uns auf: ');
+      const tel = document.createElement('a');
+      tel.href = 'tel:+4319346644';
+      tel.textContent = '+43 1 934 66 44';
+      const mail = document.createElement('a');
+      mail.href = 'mailto:info@klima.ac';
+      mail.textContent = 'info@klima.ac';
+      note.append(tel, ' oder ', mail);
+      parent.appendChild(note);
     }
 
     function renderMarkdown(text) {
@@ -1309,6 +1298,20 @@
       chatContainer.scrollTop = chatContainer.scrollHeight;
       return div;
     }
+
+    // ---- Start: examples, plus brand and question handed over by the customer area
+    showPrompts(null);
+    (function () {
+      const params = new URLSearchParams(location.search);
+      const marke = (params.get('marke') || '').toLowerCase();
+      if (BRANDS.some((b) => b.key === marke)) setBrand(marke);
+      const frage = (params.get('frage') || '').slice(0, 600);
+      if (frage) {
+        textarea.value = frage; // filled in only, the user sends it
+        textarea.style.height = 'auto';
+        textarea.style.height = Math.min(textarea.scrollHeight, 150) + 'px';
+      }
+    })();
   </script>
 </body>
 </html>

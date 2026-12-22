@@ -143,3 +143,32 @@ def test_response_carries_no_source_names(client):
 def test_known_brand_is_not_asked_again():
     assert "welche Marke, " not in main.build_context_block("toshiba")
     assert "welche Marke, " in main.build_context_block(None)
+
+
+def test_strip_sources_variants():
+    for raw in (
+        "Antwort.\n\nQuellen:\n\n- handbuch.pdf\n- b.md",
+        "Antwort.\n\n## Quellen\n- DVM Service Manual, Seite 3",
+        "Antwort.\n\nSources:\n1. x.pdf",
+        "Antwort.\n\n**Source:** installation manual page 4",
+        "Antwort.\n\n_Quelle: Bedienungsanleitung_",
+    ):
+        out = main.strip_sources(raw)
+        assert out == "Antwort.", (raw, out)
+    assert "a.pdf" not in main.strip_sources("Das steht so. Quelle: a.pdf")
+    assert "x.pdf" not in main.strip_sources("Laut samsung_dvm.pdf ist das ein Sensorfehler.")
+    kept = "Mögliche Ursachen:\n- Quelle: Feuchtigkeit am Sensor"
+    assert main.strip_sources(kept) == kept
+
+
+def test_split_samsung_code_is_joined():
+    for raw in ("E1 01", "E1, 01", "Fehler E1 01", "Mein Gerät zeigt E1 und dann 01"):
+        assert "E101" in main.join_split_codes(raw), raw
+    for raw in ("E101", "E1 25 m² Raum", "Raum mit 35 m²"):
+        assert main.join_split_codes(raw) == raw
+
+
+def test_referral_does_not_ask_for_a_known_brand():
+    no_info = main.NO_INFO_MARKERS[0] + "."
+    assert "Marke" not in main.ensure_referral(no_info, "samsung").split("\n\n")[-1]
+    assert "Marke" in main.ensure_referral(no_info)

@@ -172,6 +172,16 @@ def _covering_range(code):
     return None
 
 
+SPLIT_CODE_RE = re.compile(
+    r"(?i)(?<![0-9A-Za-z])E[-. ]?([1-9])(?:\s*[,;/+-]\s*|\s+)(?:(?:und|dann|danach|then|and)\s+){0,2}(\d{2})(?![0-9A-Za-z²³]|\s*(?:m[²³]|kw|m\b|m2|cm|mm|°|grad|jahr|minute|stunde|%))"
+)
+
+
+def join_split_codes(message):
+    """'E1 01' and 'E1 und dann 01' both mean E101."""
+    return SPLIT_CODE_RE.sub(r"E\1\2", message or "")
+
+
 def detect_error_code_intent(message):
     """Return an intent dict for error-code style questions, or None for normal RAG."""
     if not ERROR_CODES:
@@ -810,6 +820,8 @@ async def _prepare_chat(request):
     debug = bool(body.get("debug"))
 
     brand = normalize_brand(body.get("brand"))
+    if brand in (None, "samsung"):
+        message = join_split_codes(message)
 
     intent = detect_error_code_intent(message) if (LOOKUP_ENABLED and lookup_allowed_for_brand(brand)) else None
     dataset_block = build_dataset_block(intent) if intent else None
@@ -895,7 +907,7 @@ def normalize_text(value):
     return value
 
 
-def ensure_referral(content):
+def ensure_referral(content, brand=None):
     """A 'no information' answer must still point the customer to Eden Klima."""
     if not content:
         return content
@@ -906,7 +918,8 @@ def ensure_referral(content):
     if "eden klima" in lowered or "eden-klima.at" in lowered:
         return germanize_fallback(content)
     content = germanize_fallback(content)
-    tail = REFERRAL_SENTENCE if "?" in content else FOLLOWUP_SENTENCE + " " + REFERRAL_SENTENCE
+    followup = FOLLOWUP_SENTENCE.replace("Marke, ", "") if brand in ("samsung", "toshiba", "mitsubishi") else FOLLOWUP_SENTENCE
+    tail = REFERRAL_SENTENCE if "?" in content else followup + " " + REFERRAL_SENTENCE
     return content.rstrip() + "\n\n" + tail
 
 
@@ -969,7 +982,7 @@ async def chat(request: Request):
     if upstream_error:
         sources, retrieval_status = [], "error"
     else:
-        content = ensure_referral(strip_sources(content))
+        content = ensure_referral(strip_sources(content), prepared.brand)
 
     if not content:
         logger.warning("[%s] agent returned no content. keys=%s", prepared.request_id, sorted(data.keys()))
@@ -1098,7 +1111,7 @@ async def chat_stream(request: Request):
         if upstream_error:
             sources, retrieval_status = [], "error"
         else:
-            content = ensure_referral(strip_sources(content))
+            content = ensure_referral(strip_sources(content), prepared.brand)
 
         replaced = content != emitted.strip()
         if failed or not content:
@@ -1220,19 +1233,48 @@ CITATION_MARKER_RE = re.compile(
 
 # Sources are not shown to users (client decision, 22.12.2026). The agent is told
 # not to name them; this removes a source line or "(Quelle: …)" it writes anyway.
-SOURCE_BLOCK_RE = re.compile(
-    r"(?im)^[ \t]*(?:#{1,6}[ \t]*)?\*{0,2}Quellen?\*{0,2}[ \t]*:\*{0,2}[ \t]*\n(?:[ \t]*(?:[-*•]|\d+\.)[^\n]*\n?)+"
+# Source names must not reach the customer (client request). The prompt asks the agent
+# not to name them; this removes the labelled blocks, lines and file names it still writes.
+_LABEL = r"(?:Quellen?|Sources?|Quellenangaben?)"
+SOURCE_HEADER_RE = re.compile(
+    r"(?i)^[ \t]*(?:#{1,6}[ \t]*|>[ \t]*)?[*_]{0,2}" + _LABEL + r"[*_]{0,2}[ \t]*:?[*_]{0,2}[ \t]*$"
 )
 SOURCE_LINE_RE = re.compile(
-    r"(?im)^[ \t]*(?:(?:[-*•>]|#{1,6})[ \t]*)?\*{0,2}Quellen?\*{0,2}[ \t]*:[^\n]*\n?"
+    r"(?i)^[ \t]*(?:(?:[-*•>]|\d+\.|#{1,6})[ \t]*)?[*_]{0,2}" + _LABEL + r"[*_]{0,2}[ \t]*:[*_]{0,2}(?P<rest>.*)$"
 )
-SOURCE_INLINE_RE = re.compile(r"(?i)[ \t]*[\(\[]\s*\*{0,2}Quellen?\*{0,2}\s*:[^()\[\]]*(?:\([^()]*\)[^()\[\]]*)*[\)\]]")
+# What makes a labelled line a citation rather than a cause such as "Quelle: Feuchtigkeit".
+SOURCE_REF_RE = re.compile(
+    r"(?i)\.(?:pdf|md|docx?|xlsx?)\b|handbuch|manual|anleitung|unterlage|datenbank|wissensbasis|\bseite\s*\d|\bS\.\s*\d|\bpage\s*\d"
+)
+SOURCE_INLINE_RE = re.compile(
+    r"(?i)[ \t]*[\(\[]\s*[*_]{0,2}" + _LABEL + r"[*_]{0,2}\s*:[^()\[\]]*(?:\([^()]*\)[^()\[\]]*)*[\)\]]"
+)
+SOURCE_MIDLINE_RE = re.compile(
+    r"(?i)[ \t]*[*_]{0,2}\b" + _LABEL + r"[*_]{0,2}\s*:\s*[^\n.;]*?\.(?:pdf|md|docx?|xlsx?)\b(?:,?\s*(?:Seite|S\.|page)\s*\d+)?"
+)
+FILENAME_RE = re.compile(r"(?i)(?<![/\w.])[\w-]+(?:\.[\w-]+)*\.(?:pdf|md|docx?|xlsx?)\b")
+LIST_ITEM_RE = re.compile(r"^[ \t]*(?:[-*•]|\d+\.)")
 
 
 def strip_sources(text):
-    for pattern in (SOURCE_BLOCK_RE, SOURCE_LINE_RE, SOURCE_INLINE_RE):
-        text = pattern.sub("", text or "")
-    return text.strip()
+    text = SOURCE_INLINE_RE.sub("", text or "")
+    kept, in_block = [], False
+    for line in text.split("\n"):
+        labelled = SOURCE_LINE_RE.match(line)
+        if SOURCE_HEADER_RE.match(line):
+            in_block = True
+            continue
+        if in_block:
+            if not line.strip() or LIST_ITEM_RE.match(line):
+                continue
+            in_block = False
+            kept.append("")
+        if labelled and SOURCE_REF_RE.search(labelled.group("rest")):
+            continue
+        kept.append(line)
+    text = SOURCE_MIDLINE_RE.sub("", "\n".join(kept))
+    text = FILENAME_RE.sub("eine technische Unterlage", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
 def _clean_content(text):
