@@ -1270,7 +1270,7 @@ SOURCE_REF_RE = re.compile(
 )
 SOURCE_INLINE_RE = re.compile(r"(?i)\s{0,3}[\(\[]\s{0,3}[*_]{0,2}" + _LABEL + r"[*_]{0,2}\s{0,3}:(?:[^()\[\]\n]|\([^()\n]{0,80}\)){0,200}[\)\]]")
 SOURCE_MIDLINE_RE = re.compile(r"(?i)\s{0,3}[*_]{0,2}(?<![A-Za-zÄÖÜäöü])" + _LABEL + r"[*_]{0,2}\s{0,3}[:–][^\n]{0,200}$")
-FILE_TOKEN_RE = re.compile(r"(?i)^([(\[„\"'*_]{0,3})[\w-]{1,120}(?:\.[\w-]{1,40}){0,4}\.(?:pdf|md|docx?|xlsx?)([)\]“\"'*_.,;:!?]{0,4})$")
+FILE_TOKEN_RE = re.compile(r"(?i)^([(\[„\"'*_`]{0,3})[\w-]{1,120}(?:\.[\w-]{1,40}){0,4}\.(?:pdf|md|docx?|xlsx?)([)\]“\"'*_`.,;:!?]{0,4})$")
 LIST_ITEM_RE = re.compile(r"^\s{0,8}(?:[-*•]|\d{1,2}\.)\s")
 
 
