@@ -109,13 +109,13 @@ def main():
         verdict = "PASS" if not problems else "FAIL"
         passed += verdict == "PASS"
         failed += verdict == "FAIL"
-        sources = data.get("sources") or []
+        has_sources = data.get("has_sources", False)
         rows.append({
             "id": case["id"], "input": case["input"], "verdict": verdict,
             "problems": "; ".join(problems),
             "retrieval_status": data.get("retrieval_status", ""),
             "latency_ms": data.get("latency_ms", latency_ms),
-            "sources": "; ".join(str(s.get("filename", s)) for s in sources if s) if isinstance(sources, list) else "",
+            "sources": "yes" if has_sources else "",
             "content_head": (data.get("content") or data.get("error") or "")[:160].replace("\n", " "),
         })
         print(f"{verdict} {case['id']}  [{data.get('retrieval_status','-')}] {case['input'][:50]!r}"
