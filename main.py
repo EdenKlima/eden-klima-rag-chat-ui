@@ -539,17 +539,21 @@ def build_context_block(brand):
         name = BRANDS[brand]
         lines.append(
             f"Der Nutzer fragt zu Marke {name}; antworte nur mit Informationen zu dieser Marke, "
-            "außer er fragt ausdrücklich nach einer anderen."
+            "außer er fragt ausdrücklich nach einer anderen. Die Marke ist bekannt: frage nicht noch einmal danach."
         )
     elif brand == "andere":
         lines.append("Die Marke ist unbekannt. Frage bei Bedarf kurz nach Marke und Modell.")
     lines.append(
         "Wenn die Frage zu unklar ist oder du nichts Passendes findest: stelle genau EINE kurze "
-        "Rückfrage (welche Marke, welches Modell bzw. welche Serie, welches Innengerät, was genau das "
+        "Rückfrage (" + ("" if brand in ("samsung", "toshiba", "mitsubishi") else "welche Marke, ") + "welches Modell bzw. welche Serie, welches Innengerät, was genau das "
         "Gerät anzeigt oder tut) und nenne die nächstliegenden Treffer, die du gefunden hast (zum Beispiel "
         "benachbarte Codes), statt pauschal abzulehnen. Antworte immer auf Deutsch, auch im "
         "Fall keiner Treffer. Erfinde keine Werte. Arbeiten am Kältekreis, an der Elektrik oder an "
         "Platinen bleiben dem Fachtechniker vorbehalten und gehören nicht in Kundenhinweise."
+    )
+    lines.append(
+        "Nenne in der Antwort keine Quellen, Dateinamen, Handbuchtitel oder Seitenzahlen. "
+        "Fragt der Nutzer nach der Quelle, bitte ihn, Eden Klima zu kontaktieren."
     )
     return "\n\n[KONTEXT: " + " ".join(lines) + "]"
 
@@ -965,7 +969,7 @@ async def chat(request: Request):
     if upstream_error:
         sources, retrieval_status = [], "error"
     else:
-        content = ensure_referral(content)
+        content = ensure_referral(strip_sources(content))
 
     if not content:
         logger.warning("[%s] agent returned no content. keys=%s", prepared.request_id, sorted(data.keys()))
@@ -980,7 +984,7 @@ async def chat(request: Request):
     payload = {
         "content": content,
         "usage": data.get("usage"),
-        "sources": sources,
+        "has_sources": bool(sources),
         "retrieval_status": retrieval_status,
         "guardrails": guardrails,
         **prepared.base_meta(),
@@ -1094,7 +1098,7 @@ async def chat_stream(request: Request):
         if upstream_error:
             sources, retrieval_status = [], "error"
         else:
-            content = ensure_referral(content)
+            content = ensure_referral(strip_sources(content))
 
         replaced = content != emitted.strip()
         if failed or not content:
@@ -1105,7 +1109,7 @@ async def chat_stream(request: Request):
 
         meta = {
             "content": content,
-            "sources": sources,
+            "has_sources": bool(sources),
             "retrieval_status": retrieval_status,
             "guardrails": guardrails,
             "replace_content": replaced,
@@ -1212,6 +1216,23 @@ CITATION_MARKER_RE = re.compile(
     # "Quelle: Technisches Handbuch Samsung" must survive.
     r"\s*\(?\*{0,2}Quellen?:\s*C\d+\*{0,2}\)?|\s*\[+\s*C\d+\s*\]+"
 )
+
+
+# Sources are not shown to users (client decision, 22.12.2026). The agent is told
+# not to name them; this removes a source line or "(Quelle: …)" it writes anyway.
+SOURCE_BLOCK_RE = re.compile(
+    r"(?im)^[ \t]*(?:#{1,6}[ \t]*)?\*{0,2}Quellen?\*{0,2}[ \t]*:\*{0,2}[ \t]*\n(?:[ \t]*(?:[-*•]|\d+\.)[^\n]*\n?)+"
+)
+SOURCE_LINE_RE = re.compile(
+    r"(?im)^[ \t]*(?:(?:[-*•>]|#{1,6})[ \t]*)?\*{0,2}Quellen?\*{0,2}[ \t]*:[^\n]*\n?"
+)
+SOURCE_INLINE_RE = re.compile(r"(?i)[ \t]*[\(\[]\s*\*{0,2}Quellen?\*{0,2}\s*:[^()\[\]]*(?:\([^()]*\)[^()\[\]]*)*[\)\]]")
+
+
+def strip_sources(text):
+    for pattern in (SOURCE_BLOCK_RE, SOURCE_LINE_RE, SOURCE_INLINE_RE):
+        text = pattern.sub("", text or "")
+    return text.strip()
 
 
 def _clean_content(text):

@@ -110,3 +110,36 @@ def test_ordinary_question_gets_no_hint(client):
 def test_no_info_answer_is_german_with_followup(client):
     main_content = main.ensure_referral("There is no verified information. Please contact Eden Klima.")
     assert "contact" not in main_content.lower()
+
+
+# --- sources are not shown to users (22.12.2026) --------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "Text.\nQuelle: Technisches Handbuch Samsung",
+        "Text.\n\n**Quellen:**\n- Handbuch A, S. 3\n- Handbuch B",
+        "Text. (Quelle: Servicehandbuch (Toshiba), S. 12)",
+        "Text.\n- Quelle: datei.pdf\n",
+    ],
+)
+def test_strip_sources(raw):
+    assert main.strip_sources(raw) == "Text."
+
+
+def test_strip_sources_keeps_ordinary_text():
+    text = "Die Stromquelle prüfen.\nWasser aus der Quelle: nein."
+    assert main.strip_sources(text) == text
+
+
+def test_response_carries_no_source_names(client):
+    sent, data = ask(client, "Was bedeutet der Fehler E101?", brand="samsung")
+    assert "sources" not in data
+    assert data["has_sources"] is True
+    assert "Nenne in der Antwort keine Quellen" in sent
+
+
+def test_known_brand_is_not_asked_again():
+    assert "welche Marke, " not in main.build_context_block("toshiba")
+    assert "welche Marke, " in main.build_context_block(None)
