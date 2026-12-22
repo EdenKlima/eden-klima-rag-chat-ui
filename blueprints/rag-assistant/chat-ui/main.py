@@ -173,13 +173,17 @@ def _covering_range(code):
 
 
 SPLIT_CODE_RE = re.compile(
-    r"(?i)(?<![0-9A-Za-z])E[-. ]?([1-9])(?:\s*[,;/+-]\s*|\s+)(?:(?:und|dann|danach|then|and)\s+){0,2}(\d{2})(?![0-9A-Za-z²³]|\s*(?:m[²³]|kw|m\b|m2|cm|mm|°|grad|jahr|minute|stunde|%))"
+    r"(?i)(?<![0-9A-Za-z])E[-. ]?([1-9])(?:\s{0,3}[,;/+-]\s{0,3}|\s{1,3})(?:(?:und|dann|danach|then|and)\s{1,3}){0,2}(\d{2})"
+    r"(?=\s{0,3}(?:$|[?.!]|(?:was|angezeigt|bedeutet|blinkt|am display)\b))"
 )
 
 
 def join_split_codes(message):
-    """'E1 01' and 'E1 und dann 01' both mean E101."""
-    return SPLIT_CODE_RE.sub(r"E\1\2", message or "")
+    """'E1 01' and 'E1 und dann 01' both mean E101, but only in a message about a code."""
+    message = message or ""
+    if not (CODE_CONTEXT_RE.search(message) or re.match(r"(?i)\s{0,3}E[-. ]?[1-9]", message)):
+        return message
+    return SPLIT_CODE_RE.sub(r"E\1\2", message)
 
 
 def detect_error_code_intent(message):
@@ -820,7 +824,7 @@ async def _prepare_chat(request):
     debug = bool(body.get("debug"))
 
     brand = normalize_brand(body.get("brand"))
-    if brand in (None, "samsung"):
+    if lookup_allowed_for_brand(brand):
         message = join_split_codes(message)
 
     intent = detect_error_code_intent(message) if (LOOKUP_ENABLED and lookup_allowed_for_brand(brand)) else None
@@ -1026,6 +1030,16 @@ def split_streamable(buffer):
     return cleaned, ""
 
 
+def release_lines(text):
+    """Split into (complete lines, unfinished rest).
+
+    Only whole lines are shown while streaming, so a source name never appears
+    before the citation filter has seen its line.
+    """
+    end = text.rfind("\n") + 1
+    return text[:end], text[end:]
+
+
 def _sse(event, data):
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
@@ -1064,6 +1078,9 @@ async def chat_stream(request: Request):
         yield _sse("start", {"request_id": prepared.request_id})
         buffer = ""
         emitted = ""
+        full = ""
+        pending = ""
+        muted = False
         collected = {}
         failed = False
         try:
@@ -1088,20 +1105,26 @@ async def chat_stream(request: Request):
                                 continue
                             buffer += delta
                             emit, buffer = split_streamable(buffer)
-                            if emit:
-                                emitted += emit
-                                yield _sse("delta", {"text": emit})
+                            full += emit
+                            ready, pending = release_lines(pending + emit)
+                            muted = muted or any(is_citation(part) for part in ready.split("\n"))
+                            if ready and not muted:
+                                emitted += ready
+                                yield _sse("delta", {"text": ready})
         except httpx.HTTPError as exc:
             logger.warning("[%s] stream failed: %s", prepared.request_id, exc)
             failed = True
 
         if buffer:
             tail = CITATION_MARKER_RE.sub("", buffer)
-            if tail:
-                emitted += tail
-                yield _sse("delta", {"text": tail})
+            full += tail
+            pending += tail
 
-        content = emitted.strip()
+        if pending and not (muted or is_citation(pending)):
+            emitted += pending
+            yield _sse("delta", {"text": pending})
+
+        content = full.strip()
         sources, retrieval_status = _extract_sources(collected, prepared.lookup_used)
         if prepared.lookup_used:
             retrieval_status = "lookup"
@@ -1234,47 +1257,66 @@ CITATION_MARKER_RE = re.compile(
 # Sources are not shown to users (client decision, 22.12.2026). The agent is told
 # not to name them; this removes a source line or "(Quelle: …)" it writes anyway.
 # Source names must not reach the customer (client request). The prompt asks the agent
-# not to name them; this removes the labelled blocks, lines and file names it still writes.
+# not to name them. This filter only removes what clearly cites a document, so that
+# ordinary text ("Quelle des Geräusches") and repair steps are never touched.
 _LABEL = r"(?:Quellen?|Sources?|Quellenangaben?)"
 SOURCE_HEADER_RE = re.compile(
-    r"(?i)^[ \t]*(?:#{1,6}[ \t]*|>[ \t]*)?[*_]{0,2}" + _LABEL + r"[*_]{0,2}[ \t]*:?[*_]{0,2}[ \t]*$"
+    r"(?i)^\s{0,8}(?:#{1,6}\s{0,3}|>\s{0,3})?[*_]{0,2}" + _LABEL + r"[*_]{0,2}\s{0,3}:?[*_]{0,2}\s{0,8}$"
 )
-SOURCE_LINE_RE = re.compile(
-    r"(?i)^[ \t]*(?:(?:[-*•>]|\d+\.|#{1,6})[ \t]*)?[*_]{0,2}" + _LABEL + r"[*_]{0,2}[ \t]*:[*_]{0,2}(?P<rest>.*)$"
-)
-# What makes a labelled line a citation rather than a cause such as "Quelle: Feuchtigkeit".
+SOURCE_LABEL_RE = re.compile(r"(?i)(?<![A-Za-zÄÖÜäöü])" + _LABEL + r"\b[*_]{0,2}\s{0,3}(?:[:|–]|-\s)")
 SOURCE_REF_RE = re.compile(
-    r"(?i)\.(?:pdf|md|docx?|xlsx?)\b|handbuch|manual|anleitung|unterlage|datenbank|wissensbasis|\bseite\s*\d|\bS\.\s*\d|\bpage\s*\d"
+    r"(?i)\.(?:pdf|md|docx?|xlsx?)\b|handbuch|manual|data\s?book|troubleshooting guide|installationsanleitung"
+    r"|bedienungsanleitung|serviceanleitung|datenbank|wissensbasis|\bseite\s?\d{1,4}\b(?!\s?(?:cm|mm|m)\b)|\bpage\s?\d"
 )
-SOURCE_INLINE_RE = re.compile(
-    r"(?i)[ \t]*[\(\[]\s*[*_]{0,2}" + _LABEL + r"[*_]{0,2}\s*:[^()\[\]]*(?:\([^()]*\)[^()\[\]]*)*[\)\]]"
-)
-SOURCE_MIDLINE_RE = re.compile(
-    r"(?i)[ \t]*[*_]{0,2}\b" + _LABEL + r"[*_]{0,2}\s*:\s*[^\n.;]*?\.(?:pdf|md|docx?|xlsx?)\b(?:,?\s*(?:Seite|S\.|page)\s*\d+)?"
-)
-FILENAME_RE = re.compile(r"(?i)(?<![/\w.])[\w-]+(?:\.[\w-]+)*\.(?:pdf|md|docx?|xlsx?)\b")
-LIST_ITEM_RE = re.compile(r"^[ \t]*(?:[-*•]|\d+\.)")
+SOURCE_INLINE_RE = re.compile(r"(?i)\s{0,3}[\(\[]\s{0,3}[*_]{0,2}" + _LABEL + r"[*_]{0,2}\s{0,3}:(?:[^()\[\]\n]|\([^()\n]{0,80}\)){0,200}[\)\]]")
+SOURCE_MIDLINE_RE = re.compile(r"(?i)\s{0,3}[*_]{0,2}(?<![A-Za-zÄÖÜäöü])" + _LABEL + r"[*_]{0,2}\s{0,3}[:–][^\n]{0,200}$")
+FILE_TOKEN_RE = re.compile(r"(?i)^([(\[„\"'*_]{0,3})[\w-]{1,120}(?:\.[\w-]{1,40}){0,4}\.(?:pdf|md|docx?|xlsx?)([)\]“\"'*_.,;:!?]{0,4})$")
+LIST_ITEM_RE = re.compile(r"^\s{0,8}(?:[-*•]|\d{1,2}\.)\s")
+
+
+def _hide_file_names(line):
+    # Whole words only: links, addresses and query strings stay as they are.
+    return " ".join(FILE_TOKEN_RE.sub(r"\1eine technische Unterlage\2", w) for w in line.split(" "))
+
+
+def is_citation(line):
+    """True when this line names, or starts a list of, source documents."""
+    if SOURCE_HEADER_RE.match(line):
+        return True
+    return bool(SOURCE_REF_RE.search(line) and SOURCE_LABEL_RE.search(line)) or _hide_file_names(line) != line
 
 
 def strip_sources(text):
-    text = SOURCE_INLINE_RE.sub("", text or "")
-    kept, in_block = [], False
-    for line in text.split("\n"):
-        labelled = SOURCE_LINE_RE.match(line)
-        if SOURCE_HEADER_RE.match(line):
-            in_block = True
-            continue
-        if in_block:
-            if not line.strip() or LIST_ITEM_RE.match(line):
+    kept, header, dropped = [], None, False
+    for line in (text or "").split("\n"):
+        if header is not None:
+            if not line.strip():
+                header.append(line)
                 continue
-            in_block = False
-            kept.append("")
-        if labelled and SOURCE_REF_RE.search(labelled.group("rest")):
+            if SOURCE_REF_RE.search(line) and (LIST_ITEM_RE.match(line) or not dropped):
+                dropped = True
+                continue
+            if dropped and line.startswith((" ", "\t")) and not LIST_ITEM_RE.match(line):
+                continue  # wrapped second line of a removed entry
+            if not dropped:
+                kept.extend(header)  # not a citation list after all
+            else:
+                kept.append("")
+            header = None
+        if SOURCE_HEADER_RE.match(line):
+            header, dropped = [line], False
             continue
-        kept.append(line)
-    text = SOURCE_MIDLINE_RE.sub("", "\n".join(kept))
-    text = FILENAME_RE.sub("eine technische Unterlage", text)
-    return re.sub(r"\n{3,}", "\n\n", text).strip()
+        line = SOURCE_INLINE_RE.sub(lambda m: "" if SOURCE_REF_RE.search(m.group(0)) else m.group(0), line)
+        if SOURCE_REF_RE.search(line) and SOURCE_LABEL_RE.search(line):
+            if line.lstrip().startswith("|"):
+                continue  # table row naming a document
+            line = SOURCE_MIDLINE_RE.sub("", line).strip(" |-*_>")
+            if not line:
+                continue
+        kept.append(_hide_file_names(line))
+    if header is not None and not dropped:
+        kept.extend(header)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
 
 
 def _clean_content(text):
